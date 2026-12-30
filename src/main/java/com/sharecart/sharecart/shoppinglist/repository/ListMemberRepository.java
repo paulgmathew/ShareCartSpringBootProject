@@ -15,4 +15,6 @@ public interface ListMemberRepository extends JpaRepository<ListMember, UUID> {
     Optional<ListMember> findByShoppingListIdAndUserId(UUID listId, UUID userId);
 
     boolean existsByShoppingListIdAndUserId(UUID listId, UUID userId);
+
+    void deleteAllByShoppingListId(UUID listId);
 }

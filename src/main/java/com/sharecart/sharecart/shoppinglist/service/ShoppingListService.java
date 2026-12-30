@@ -15,5 +15,7 @@ public interface ShoppingListService {
 
     ShoppingListResponse getListById(UUID id);
 
+    void deleteList(UUID listId, UUID requesterId);
+
     void inviteUser(UUID listId, InviteRequest request);
 }
