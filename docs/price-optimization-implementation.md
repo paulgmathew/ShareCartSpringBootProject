@@ -98,6 +98,9 @@ Mapped fields:
 - `normalizedName` -> `normalized_name`
 - `store` (`@ManyToOne` -> `store_id`)
 - `price` (`BigDecimal`)
+- `unitPrice` (`BigDecimal`, nullable)
+- `unitSize` (`BigDecimal`, nullable)
+- `quantity` (`BigDecimal`, nullable)
 - `unit`
 - `capturedAt` -> `captured_at`
 - `source`
@@ -165,7 +168,7 @@ Implemented methods:
 2. `createStoreIfNotExists(name, address, latitude, longitude)`
 - Case-insensitive name match search
 - For each candidate, distance check via Haversine
-- If distance < 200m, returns existing store
+- If distance <= 100m, reuses the existing store and refreshes confirmed address/coordinates
 - Otherwise creates a new store
 
 3. `resolveStore(...)`
@@ -204,6 +207,9 @@ Example behavior:
   - `normalized_name`
   - `store_id`
   - `price` (`BigDecimal`)
+  - `unitPrice`
+  - `unitSize`
+  - `quantity`
   - `unit`
   - `source`
   - `created_by` from JWT

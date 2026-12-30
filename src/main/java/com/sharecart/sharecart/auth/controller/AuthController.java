@@ -2,8 +2,9 @@ package com.sharecart.sharecart.auth.controller;
 
 import com.sharecart.sharecart.auth.dto.AuthResponse;
 import com.sharecart.sharecart.auth.dto.LoginRequest;
-import com.sharecart.sharecart.auth.dto.RegisterRequest;
 import com.sharecart.sharecart.auth.dto.RegisterResponse;
+import com.sharecart.sharecart.auth.dto.StartRegistrationRequest;
+import com.sharecart.sharecart.auth.dto.CompleteRegistrationRequest;
 import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
 import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
@@ -30,11 +31,20 @@ public class AuthController {
 
     // POST /api/v1/auth/register
     @PostMapping("/register")
-    public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<RegisterResponse> register(
+            @Valid @RequestBody StartRegistrationRequest request) {
         log.info("POST /api/v1/auth/register");
         RegisterResponse response = authService.register(request);
         log.info("Registration successful email={}", response.email());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("/register/complete")
+    public ResponseEntity<AuthResponse> completeRegistration(
+            @Valid @RequestBody CompleteRegistrationRequest request) {
+        log.info("POST /api/v1/auth/register/complete");
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(authService.completeRegistration(request));
     }
 
     // POST /api/v1/auth/login
