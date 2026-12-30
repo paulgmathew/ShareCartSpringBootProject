@@ -21,6 +21,14 @@ public interface ItemPriceRepository extends JpaRepository<ItemPrice, UUID> {
         String getStoreName();
 
         BigDecimal getLowestPrice();
+
+        default BigDecimal getUnitPrice() { return null; }
+
+        default BigDecimal getUnitSize() { return null; }
+
+        default BigDecimal getQuantity() { return null; }
+
+        default String getUnit() { return null; }
     }
 
     List<ItemPrice> findByNormalizedName(String normalizedName);
@@ -35,7 +43,22 @@ public interface ItemPriceRepository extends JpaRepository<ItemPrice, UUID> {
 
     List<ItemPrice> findByNormalizedNameAndCreatedBy(String normalizedName, UUID createdBy);
 
-    @Query("select new com.sharecart.sharecart.price.dto.StorePriceResponse(ip.store.id, ip.store.name, min(ip.price)) from ItemPrice ip where ip.createdBy = :userId and ip.canonicalItem.id = :canonicalItemId group by ip.store.id, ip.store.name order by min(ip.price)")
+    @Query("""
+            select new com.sharecart.sharecart.price.dto.StorePriceResponse(
+                ip.store.id,
+                ip.store.name,
+                min(ip.price),
+                ip.unitPrice,
+                ip.unitSize,
+                ip.quantity,
+                ip.unit
+            )
+            from ItemPrice ip
+            where ip.createdBy = :userId
+              and ip.canonicalItem.id = :canonicalItemId
+            group by ip.store.id, ip.store.name, ip.unitPrice, ip.unitSize, ip.quantity, ip.unit
+            order by min(ip.price)
+            """)
     List<StorePriceResponse> findLowestPriceByStoreForUserAndCanonicalItem(UUID userId, UUID canonicalItemId);
 
         @Query("""
@@ -43,11 +66,16 @@ public interface ItemPriceRepository extends JpaRepository<ItemPrice, UUID> {
                                      ip.canonicalItem.name as itemName,
                                      ip.store.id as storeId,
                                      ip.store.name as storeName,
-                                     min(ip.price) as lowestPrice
+                                     min(ip.price) as lowestPrice,
+                                     ip.unitPrice as unitPrice,
+                                     ip.unitSize as unitSize,
+                                     ip.quantity as quantity,
+                                     ip.unit as unit
                         from ItemPrice ip
                         where ip.createdBy = :userId
                             and ip.canonicalItem is not null
-                        group by ip.canonicalItem.id, ip.canonicalItem.name, ip.store.id, ip.store.name
+                        group by ip.canonicalItem.id, ip.canonicalItem.name, ip.store.id, ip.store.name,
+                                 ip.unitPrice, ip.unitSize, ip.quantity, ip.unit
                         """)
         List<BestPriceSummaryRow> findBestPriceSummaryRowsByUserId(UUID userId);
 }

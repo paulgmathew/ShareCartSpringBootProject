@@ -69,6 +69,10 @@ class PriceServiceImplTest {
         when(itemPriceRepository.save(any(ItemPrice.class))).thenAnswer(invocation -> {
             ItemPrice itemPrice = invocation.getArgument(0);
             itemPrice.setId(UUID.randomUUID());
+            assertEquals(new BigDecimal("1.00"), itemPrice.getUnitPrice());
+            assertEquals(new BigDecimal("0.500"), itemPrice.getUnitSize());
+            assertEquals(new BigDecimal("1.250"), itemPrice.getQuantity());
+            assertEquals("lb", itemPrice.getUnit());
             return itemPrice;
         });
 
@@ -79,7 +83,15 @@ class PriceServiceImplTest {
                         "API",
                         OffsetDateTime.parse("2026-04-21T10:05:00Z"),
                         storeInfo,
-                        List.of(new ConfirmPriceItemRequest("Milk (1L)", new BigDecimal("3.49"), "1L", null))
+                        List.of(new ConfirmPriceItemRequest(
+                                "Apples",
+                                new BigDecimal("2.50"),
+                                "lb",
+                                null,
+                                new BigDecimal("1.00"),
+                                new BigDecimal("0.500"),
+                                new BigDecimal("1.250")
+                        ))
                 ),
                 userId
         );
