@@ -1,4 +1,8 @@
-# JWT Authentication Implementation — ShareCart
+# JWT Authentication — ShareCart Login Reference
+
+> Registration is now a pending-verification flow. See
+> [email-user-registration-verification-guide.md](email-user-registration-verification-guide.md).
+> The JWT and login implementation below remains current.
 
 ## Overview
 

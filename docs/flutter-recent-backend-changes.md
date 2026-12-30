@@ -102,7 +102,7 @@ Backend now gets owner from JWT token automatically.
 
 ## Auth Response Shape
 
-Both register and login return:
+Registration completion and login return:
 
 ```json
 {
@@ -116,7 +116,8 @@ Both register and login return:
 
 Flutter actions:
 
-1. Store token securely (flutter_secure_storage).
+1. The initial registration response now contains verification state, not a JWT.
+Store the token securely only after `/auth/register/complete` or login.
 2. Attach token to all protected requests.
 3. On 403, redirect to login.
 

@@ -23,10 +23,12 @@ Base URL:
 Public endpoints:
 
 1. POST /api/v1/auth/register
-2. GET /api/v1/auth/verify-email?token=<token>
-3. POST /api/v1/auth/resend-verification
-4. POST /api/v1/auth/login
-5. GET /api/v1/invites/{token}
+2. POST /api/v1/auth/register/complete
+3. GET /api/v1/auth/verify-email?token=<token>
+4. POST /api/v1/auth/verify-email
+5. POST /api/v1/auth/resend-verification
+6. POST /api/v1/auth/login
+7. GET /api/v1/invites/{token}
 
 Protected endpoints:
 
@@ -102,7 +104,6 @@ Request body:
 ```json
 {
   "email": "paul@example.com",
-  "password": "password123",
   "name": "Paul"
 }
 ```
@@ -110,8 +111,7 @@ Request body:
 Validation:
 
 1. email: required, valid email
-2. password: required, minimum 8 chars
-3. name: optional
+2. name: optional
 
 Success:
 
@@ -120,16 +120,17 @@ Success:
 
 ```json
 {
-  "message": "Registration successful. Please check your email to verify your account.",
+  "message": "Check your email to verify your account.",
   "email": "paul@example.com",
-  "emailVerified": false
+  "emailVerified": false,
+  "completionToken": null
 }
 ```
 
 Common errors:
 
 1. 400 Bad Request (validation)
-2. 409 Conflict (email already registered)
+2. 409 Conflict (verified email already registered, or resend cooldown active)
 
 ---
 
@@ -158,9 +159,10 @@ Success:
 
 ```json
 {
-  "message": "Email verified successfully. You can now log in.",
+  "message": "Email verified. Set your password to finish creating the account.",
   "email": "paul@example.com",
-  "emailVerified": true
+  "emailVerified": true,
+  "completionToken": "short-lived-token"
 }
 ```
 
@@ -171,7 +173,49 @@ Common errors:
 
 ---
 
-## 3) Resend Verification Email
+## 3) Verify Email With Code
+
+`POST /api/v1/auth/verify-email`
+
+```json
+{
+  "email": "paul@example.com",
+  "code": "483921"
+}
+```
+
+Success returns the same shape as token verification, including `completionToken`.
+
+Codes expire after 10 minutes and permit at most 5 incorrect attempts.
+
+---
+
+## 4) Complete Registration
+
+`POST /api/v1/auth/register/complete`
+
+```json
+{
+  "completionToken": "short-lived-token",
+  "password": "SecurePassword123"
+}
+```
+
+Success returns the standard authenticated response and the pending registration is deleted:
+
+```json
+{
+  "token": "jwt",
+  "tokenType": "Bearer",
+  "userId": "uuid",
+  "email": "paul@example.com",
+  "name": "Paul"
+}
+```
+
+---
+
+## 5) Resend Verification Email
 
 Endpoint:
 
@@ -208,7 +252,7 @@ Common errors:
 
 ---
 
-## 4) Login
+## 6) Login
 
 Endpoint:
 
@@ -1314,9 +1358,10 @@ Common errors:
 
 ```json
 {
-  "message": "Registration successful. Please check your email to verify your account.",
+  "message": "Check your email to verify your account.",
   "email": "string",
-  "emailVerified": false
+  "emailVerified": false,
+  "completionToken": null
 }
 ```
 
@@ -1324,9 +1369,10 @@ Common errors:
 
 ```json
 {
-  "message": "Email verified successfully. You can now log in.",
+  "message": "Email verified. Set your password to finish creating the account.",
   "email": "string",
-  "emailVerified": true
+  "emailVerified": true,
+  "completionToken": "short-lived-token"
 }
 ```
 

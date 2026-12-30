@@ -5,8 +5,11 @@ This tracker uses progressive disclosure: start with the status board, then expa
 ## 1. Status Board
 
 ### ✅ Completed
-- User registration flow
-- Email verification flow
+- Pending-first user registration flow
+- Email link and 6-digit code verification
+- Password creation only after email verification
+- Short-lived, one-time registration completion tokens
+- Pending registration cleanup
 - Resend verification email flow
 - JWT authentication and protected routes
 - Shopping list creation and membership logic
@@ -18,7 +21,7 @@ This tracker uses progressive disclosure: start with the status board, then expa
 - Realtime item update hooks
 
 ### 🔄 In Progress
-- Final deep-link email verification flow for Flutter app
+- Production Android App Link association file and domain hosting
 - Backend/mobile integration polish
 - Documentation cleanup and project tracking
 
@@ -33,19 +36,10 @@ This tracker uses progressive disclosure: start with the status board, then expa
 ## 2. Last Change Summary
 
 ### Most recent update
-- Branch: `feature/emailSetupForAccountCreation`
-- Commit: `f130252` — `adding email`
-
-### Files changed
-- [src/main/resources/application-dev.properties](../src/main/resources/application-dev.properties)
-- [src/main/resources/application-prod.properties](../src/main/resources/application-prod.properties)
-
-### What changed
-The key update was switching the verification link to a mobile deep link:
-
-- Dev value: `sharecart://verify-email?token=`
-
-This means email verification is now aligned with a Flutter app flow, where the mobile app reads the token from the deep link and then calls the backend verify endpoint.
+- Registration no longer creates a `users` row or password before verification.
+- Pending registrations support secure links and hashed 6-digit codes.
+- Flutter routes verified users to password creation and signs them in after completion.
+- Existing unverified user rows remain supported for migration.
 
 ---
 
@@ -60,6 +54,7 @@ Included:
 - resend verification
 - login
 - JWT-protected APIs
+- complete account registration
 
 Relevant code area:
 - `src/main/java/com/sharecart/sharecart/auth/`

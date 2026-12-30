@@ -6,14 +6,17 @@
 
 - `POST /api/v1/auth/register`
 - `GET /api/v1/auth/verify-email?token={token}`
+- `POST /api/v1/auth/verify-email`
 - `POST /api/v1/auth/resend-verification`
+- `POST /api/v1/auth/register/complete`
 - `POST /api/v1/auth/login`
 
 Flow notes:
 
-- Register creates the account in unverified state and sends a verification email.
-- Verify endpoint marks the account as verified.
-- Login returns JWT only for verified accounts.
+- Register creates pending verification data, not a `users` row or password.
+- Link or 6-digit code verification returns a short-lived completion token.
+- Complete-registration sets the password, creates the verified user, and returns JWT.
+- Login returns JWT only for completed verified accounts.
 
 ### Catalog
 

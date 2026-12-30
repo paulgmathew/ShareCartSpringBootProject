@@ -1,4 +1,6 @@
-# ShareCart AI API Overview
+# ShareCart AI API Overview (Legacy Copy)
+
+> Historical copy. Prefer the AI service's `docs/current-extraction-contract.md`.
 
 ## 1. What This API Is
 
@@ -95,7 +97,7 @@ Successful extraction response contains:
 - storeName
 - confidence
 - scanType
-- items[] (name, price, quantity, unit, confidence)
+- items[] (name, price, unitPrice, unitSize, quantity, unit, confidence)
 
 Failure response contains:
 - success: false

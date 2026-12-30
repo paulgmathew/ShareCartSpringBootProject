@@ -1,180 +1,167 @@
-# ShareCart Email User Registration Verification Guide
+# ShareCart Email Registration and Verification
 
-## Purpose
+## Current Registration Model
 
-This document captures all changes made to support email-based user registration with verification in the ShareCart Spring Boot backend.
+Registration is a two-phase process. A normal `users` row and password are created only after email verification.
 
-## What Changed
+1. Flutter sends name and email to `POST /api/v1/auth/register`.
+2. Spring Boot creates or refreshes a `pending_registrations` row.
+3. ShareCart emails a secure verification link and a 6-digit code.
+4. Flutter verifies the address through the link or code endpoint.
+5. The backend returns a short-lived, one-time `completionToken`.
+6. Flutter asks the user to choose and confirm a password.
+7. `POST /api/v1/auth/register/complete` creates the verified user, deletes the pending registration, and returns JWT authentication data.
 
-### 1. Registration Flow
+## Endpoints
 
-Before:
-- Register endpoint created the user and returned JWT immediately.
+### Start registration
 
-Now:
-- Register endpoint creates user in unverified state.
-- Verification token and expiry are stored on the user.
-- Verification email is sent via Mailtrap API.
-- Register endpoint returns a message asking the user to verify email.
+`POST /api/v1/auth/register`
 
-### 2. Login Flow
+```json
+{
+  "name": "Paul",
+  "email": "paul@example.com"
+}
+```
 
-Before:
-- Login issued JWT for valid email/password.
+Response:
 
-Now:
-- Login checks if email is verified.
-- If not verified, login is blocked with conflict error.
-- JWT is issued only after successful verification.
+```json
+{
+  "message": "Check your email to verify your account.",
+  "email": "paul@example.com",
+  "emailVerified": false,
+  "completionToken": null
+}
+```
 
-### 3. New Email Verification Endpoints
+This endpoint does not accept or store a password.
 
-- GET /api/v1/auth/verify-email?token={token}
-- POST /api/v1/auth/resend-verification
+### Verify by secure link
 
-## Mail Delivery Mode
+`GET /api/v1/auth/verify-email?token={token}`
 
-Mail sending uses Mailtrap Email API token mode (not SMTP host/port/username/password).
+```json
+{
+  "message": "Email verified. Set your password to finish creating the account.",
+  "email": "paul@example.com",
+  "emailVerified": true,
+  "completionToken": "short-lived-one-time-token"
+}
+```
 
-## File Changes
+### Verify by 6-digit code
 
-### Auth DTOs
+`POST /api/v1/auth/verify-email`
 
-- Added: src/main/java/com/sharecart/sharecart/auth/dto/RegisterResponse.java
-- Added: src/main/java/com/sharecart/sharecart/auth/dto/VerifyEmailResponse.java
-- Added: src/main/java/com/sharecart/sharecart/auth/dto/ResendVerificationRequest.java
+```json
+{
+  "email": "paul@example.com",
+  "code": "483921"
+}
+```
 
-### Auth Service Contracts
+The response matches the link verification response and includes `completionToken`.
 
-- Updated: src/main/java/com/sharecart/sharecart/auth/service/AuthService.java
-  - register now returns RegisterResponse
-  - added verifyEmail(String token)
-  - added resendVerificationEmail(ResendVerificationRequest request)
+### Complete registration
 
-### Auth Service Implementation
+`POST /api/v1/auth/register/complete`
 
-- Updated: src/main/java/com/sharecart/sharecart/auth/service/impl/AuthServiceImpl.java
-  - register creates unverified user and sends verification email
-  - login blocks unverified users
-  - verifyEmail validates token and marks user verified
-  - resendVerificationEmail regenerates token and resends email
+```json
+{
+  "completionToken": "short-lived-one-time-token",
+  "password": "SecurePassword123"
+}
+```
 
-### Email Sending Service
+Response is the standard JWT `AuthResponse`. The pending registration is deleted after the verified `users` row is created.
 
-- Added: src/main/java/com/sharecart/sharecart/auth/service/VerificationEmailService.java
-- Updated/Implemented: src/main/java/com/sharecart/sharecart/auth/service/impl/VerificationEmailServiceImpl.java
-  - uses Mailtrap API endpoint
-  - authenticates with Bearer MAILTRAP_API_TOKEN
-  - sends both plain text and HTML email payload
-  - loads HTML template from resources
+### Resend verification
 
-### Email Template
+`POST /api/v1/auth/resend-verification`
 
-- Added: src/main/resources/templates/emails/verification-email.html
+```json
+{
+  "email": "paul@example.com"
+}
+```
 
-### Controller Endpoints
+This works for new pending registrations and legacy unverified `users`. A previous code/token is invalidated.
 
-- Updated: src/main/java/com/sharecart/sharecart/auth/controller/AuthController.java
-  - POST /api/v1/auth/register returns RegisterResponse
-  - GET /api/v1/auth/verify-email
-  - POST /api/v1/auth/resend-verification
+## Pending Registration Storage
 
-### User Entity and Repository
+`pending_registrations` stores:
 
-- Updated: src/main/java/com/sharecart/sharecart/user/model/User.java
-  - emailVerified
-  - emailVerificationToken
-  - emailVerificationExpiresAt
-  - emailVerifiedAt
+- email and name
+- secure verification token and expiry
+- hashed 6-digit verification code and expiry
+- verification attempt count
+- last sent time
+- verified state
+- one-time completion token and expiry
 
-- Updated: src/main/java/com/sharecart/sharecart/user/repository/UserRepository.java
-  - findByEmailVerificationToken(String token)
+Passwords are not stored in this table.
 
-### Config Files
+The cleanup service runs hourly and removes expired pending registrations. Expired verified registrations awaiting password creation are also removed.
 
-- Updated: src/main/resources/application-dev.properties
-- Updated: src/main/resources/application-prod.properties
+## Legacy Unverified Users
 
-### Dependency
+Existing `users` rows created before pending registration remain supported:
 
-- Updated: pom.xml
-- Current mode does not require spring-boot-starter-mail because sending is through Mailtrap HTTP API.
+- registration/resend can issue a fresh link and code
+- verification returns a successful response
+- these users still follow the legacy login path because they already have a password
 
-## Database Requirements
+The hybrid implementation avoids repeatedly creating users for the same pending email.
 
-The backend expects the following user table fields to exist:
+## Security Controls
 
-- email_verified boolean not null default false
-- email_verification_token varchar(255) nullable unique
-- email_verification_expires_at timestamp nullable
-- email_verified_at timestamp nullable
+- Secure random verification link token
+- Random 6-digit code
+- Verification code stored only as a password hash
+- Code expiry: 10 minutes
+- Maximum 5 incorrect code attempts
+- Resend cooldown: 60 seconds
+- Completion token expiry: 10 minutes
+- Completion token consumed by creating and deleting the pending registration
+- Login JWT issued only after the final `users` row exists
 
-Recommended index:
-- index on email_verification_expires_at
+## Deep Links
+
+Production email links should use:
+
+```text
+https://sharecart.app/verify-email?token={token}
+```
+
+Flutter also supports the development/custom fallback:
+
+```text
+sharecart://verify-email?token={token}
+```
+
+Android registers both `/verify-email` App Links and the custom scheme. HTTPS production links require hosting `.well-known/assetlinks.json` with the release signing fingerprint.
 
 ## Environment Variables
 
-### Required
+- `MAILTRAP_API_TOKEN`
+- `APP_MAIL_FROM`
+- `APP_MAIL_FROM_NAME`
+- `APP_MAIL_VERIFY_BASE_URL`
+- `MAILTRAP_SEND_ENDPOINT`
+- `APP_MAIL_VERIFICATION_EXPIRY_MINUTES`
 
-- MAILTRAP_API_TOKEN
-- APP_MAIL_FROM
-- APP_MAIL_VERIFY_BASE_URL
+`APP_MAIL_VERIFY_BASE_URL` should include `?token=` or `{token}`.
 
-### Optional
+## Database Compatibility
 
-- MAILTRAP_SEND_ENDPOINT (default: https://send.api.mailtrap.io/api/send)
-- APP_MAIL_FROM_NAME (default: ShareCart)
-- APP_MAIL_VERIFICATION_EXPIRY_MINUTES (default: 30)
-- APP_MAILTRAP_CATEGORY (default: Account Verification)
+Hibernate creates `pending_registrations` under the current `ddl-auto=update` setup. Older `users.email_verification_attempts` values are read null-safely by the service.
 
-## API Response Shapes
+For a manually managed production migration, initialize old null attempt values:
 
-### Register Success (201)
-
-{
-  "message": "Registration successful. Please check your email to verify your account.",
-  "email": "user@example.com",
-  "emailVerified": false
-}
-
-### Verify Success (200)
-
-{
-  "message": "Email verified successfully. You can now log in.",
-  "email": "user@example.com",
-  "emailVerified": true
-}
-
-### Resend Success (200)
-
-{
-  "message": "Verification email sent. Please check your inbox.",
-  "email": "user@example.com",
-  "emailVerified": false
-}
-
-## Mailtrap Payload (Simplified)
-
-{
-  "from": {
-    "email": "no-reply@sharecart.app",
-    "name": "ShareCart"
-  },
-  "to": [
-    { "email": "user@example.com" }
-  ],
-  "subject": "Verify your ShareCart account",
-  "text": "Plain text body",
-  "html": "HTML body",
-  "category": "Account Verification"
-}
-
-## Validation Done
-
-- Maven compile passed after implementation.
-- Auth service unit tests passed for register, verify, resend, and login-gating behavior.
-
-## Notes
-
-- This implementation verifies account ownership by email before allowing login JWT issuance.
-- If needed, migration to token-hash storage can be added later for stronger token-at-rest security.
+```sql
+UPDATE users
+SET email_verification_attempts = 0
+WHERE email_verification_attempts IS NULL;
+```

@@ -36,6 +36,10 @@ It includes JWT auth, list retrieval for the logged-in user, and the latest endp
 ### Public endpoints
 
 - `POST /api/v1/auth/register`
+- `POST /api/v1/auth/register/complete`
+- `GET /api/v1/auth/verify-email?token={token}`
+- `POST /api/v1/auth/verify-email`
+- `POST /api/v1/auth/resend-verification`
 - `POST /api/v1/auth/login`
 - `GET /api/v1/invites/{token}` (invite preview only)
 
@@ -49,7 +53,7 @@ Authorization: Bearer <token>
 
 ### Auth response shape
 
-Both register and login return:
+Registration completion and login return:
 
 ```json
 {
@@ -68,16 +72,20 @@ Store `token` securely (for example `flutter_secure_storage`) and attach it to e
 ## Endpoint List
 
 1. `POST /api/v1/auth/register`
-2. `POST /api/v1/auth/login`
-3. `GET /api/v1/lists/me`
-4. `POST /api/v1/lists`
-5. `GET /api/v1/lists/{id}`
-6. `POST /api/v1/lists/{id}/invite`
-7. `POST /api/v1/lists/{listId}/invite-link`
-8. `GET /api/v1/invites/{token}` (public)
-9. `POST /api/v1/invites/{token}/accept`
-10. `POST /api/v1/lists/{listId}/items`
-11. `PUT /api/v1/items/{id}`
+2. `POST /api/v1/auth/register/complete`
+3. `GET /api/v1/auth/verify-email?token={token}`
+4. `POST /api/v1/auth/verify-email`
+5. `POST /api/v1/auth/resend-verification`
+6. `POST /api/v1/auth/login`
+7. `GET /api/v1/lists/me`
+8. `POST /api/v1/lists`
+9. `GET /api/v1/lists/{id}`
+10. `POST /api/v1/lists/{id}/invite`
+11. `POST /api/v1/lists/{listId}/invite-link`
+12. `GET /api/v1/invites/{token}` (public)
+13. `POST /api/v1/invites/{token}/accept`
+14. `POST /api/v1/lists/{listId}/items`
+15. `PUT /api/v1/items/{id}`
 12. `DELETE /api/v1/items/{id}`
 13. `POST /api/v1/prices/capture`
 14. `POST /api/v1/prices/confirm`
