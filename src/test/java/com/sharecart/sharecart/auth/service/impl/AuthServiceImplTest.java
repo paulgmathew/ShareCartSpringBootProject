@@ -15,15 +15,19 @@ import static org.mockito.Mockito.when;
 import com.sharecart.sharecart.auth.dto.AuthResponse;
 import com.sharecart.sharecart.auth.dto.LoginRequest;
 import com.sharecart.sharecart.auth.dto.RegisterRequest;
+import com.sharecart.sharecart.auth.dto.StartRegistrationRequest;
 import com.sharecart.sharecart.auth.dto.RegisterResponse;
 import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
 import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
+import com.sharecart.sharecart.auth.dto.CompleteRegistrationRequest;
 import com.sharecart.sharecart.auth.service.VerificationEmailService;
 import com.sharecart.sharecart.common.exception.InvalidCredentialsException;
 import com.sharecart.sharecart.common.security.JwtUtil;
 import com.sharecart.sharecart.user.model.User;
 import com.sharecart.sharecart.user.repository.UserRepository;
+import com.sharecart.sharecart.auth.model.PendingRegistration;
+import com.sharecart.sharecart.auth.repository.PendingRegistrationRepository;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -43,6 +47,9 @@ class AuthServiceImplTest {
     private UserRepository userRepository;
 
     @Mock
+    private PendingRegistrationRepository pendingRegistrationRepository;
+
+    @Mock
     private PasswordEncoder passwordEncoder;
 
     @Mock
@@ -55,20 +62,30 @@ class AuthServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        authService = new AuthServiceImpl(userRepository, passwordEncoder, jwtUtil, verificationEmailService);
+        authService = new AuthServiceImpl(
+                userRepository,
+                pendingRegistrationRepository,
+                passwordEncoder,
+                jwtUtil,
+                verificationEmailService
+        );
         ReflectionTestUtils.setField(authService, "verifyBaseUrl", "http://localhost:8080/api/v1/auth/verify-email?token=");
         ReflectionTestUtils.setField(authService, "verificationExpiryMinutes", 30L);
     }
 
     @Test
     void shouldRegisterUnverifiedUserAndSendVerificationEmail() {
-        RegisterRequest request = new RegisterRequest("paul@example.com", "password123", "Paul");
+        StartRegistrationRequest request =
+                new StartRegistrationRequest("paul@example.com", "Paul");
         when(userRepository.findByEmail(request.email())).thenReturn(Optional.empty());
-        when(passwordEncoder.encode(request.password())).thenReturn("encoded-password");
-        when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
-            User user = invocation.getArgument(0);
-            user.setId(UUID.randomUUID());
-            return user;
+        when(pendingRegistrationRepository.findByEmail(request.email()))
+                .thenReturn(Optional.empty());
+        when(passwordEncoder.encode(anyString())).thenReturn("encoded-code");
+        when(pendingRegistrationRepository.save(any(PendingRegistration.class)))
+                .thenAnswer(invocation -> {
+            PendingRegistration pending = invocation.getArgument(0);
+            pending.setId(UUID.randomUUID());
+            return pending;
         });
 
         RegisterResponse response = authService.register(request);
@@ -77,12 +94,15 @@ class AuthServiceImplTest {
         assertFalse(response.emailVerified());
         verify(jwtUtil, never()).generateToken(any(UUID.class), anyString());
 
-        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
-        verify(userRepository).save(userCaptor.capture());
-        User saved = userCaptor.getValue();
+        ArgumentCaptor<PendingRegistration> registrationCaptor =
+                ArgumentCaptor.forClass(PendingRegistration.class);
+        verify(pendingRegistrationRepository).save(registrationCaptor.capture());
+        PendingRegistration saved = registrationCaptor.getValue();
         assertFalse(saved.isEmailVerified());
-        assertNotNull(saved.getEmailVerificationToken());
-        assertNotNull(saved.getEmailVerificationExpiresAt());
+        assertNotNull(saved.getVerificationToken());
+        assertNotNull(saved.getVerificationTokenExpiresAt());
+        assertNotNull(saved.getVerificationCodeHash());
+        verify(userRepository, never()).save(any(User.class));
 
         verify(verificationEmailService).sendVerificationEmail(
                 anyString(),
@@ -257,5 +277,47 @@ class AuthServiceImplTest {
         );
         assertEquals(5, user.getEmailVerificationAttempts());
         verify(userRepository).save(user);
+    }
+
+    @Test
+    void shouldCreateUserOnlyAfterPendingRegistrationIsVerified() {
+        PendingRegistration pending = PendingRegistration.builder()
+                .id(UUID.randomUUID())
+                .email("paul@example.com")
+                .name("Paul")
+                .verificationToken("token")
+                .verificationTokenExpiresAt(LocalDateTime.now().plusMinutes(5))
+                .verificationCodeHash("hash")
+                .verificationCodeExpiresAt(LocalDateTime.now().plusMinutes(5))
+                .lastSentAt(LocalDateTime.now().minusMinutes(2))
+                .emailVerified(true)
+                .completionToken("completion-token")
+                .completionTokenExpiresAt(LocalDateTime.now().plusMinutes(5))
+                .build();
+
+        when(pendingRegistrationRepository.findByCompletionToken("completion-token"))
+                .thenReturn(Optional.of(pending));
+        when(userRepository.findByEmail(pending.getEmail()))
+                .thenReturn(Optional.empty());
+        when(passwordEncoder.encode("password123")).thenReturn("encoded-password");
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
+            User user = invocation.getArgument(0);
+            user.setId(UUID.randomUUID());
+            return user;
+        });
+        when(jwtUtil.generateToken(any(UUID.class), anyString()))
+                .thenReturn("jwt-token");
+
+        AuthResponse response = authService.completeRegistration(
+                new CompleteRegistrationRequest(
+                        "completion-token",
+                        "password123"
+                )
+        );
+
+        assertEquals("jwt-token", response.token());
+        assertEquals(pending.getEmail(), response.email());
+        assertTrue(response.userId() != null);
+        verify(pendingRegistrationRepository).delete(pending);
     }
 }

@@ -56,7 +56,7 @@ public class User {
 
     @Builder.Default
     @Column(name = "email_verification_attempts")
-    private int emailVerificationAttempts = 0;
+    private Integer emailVerificationAttempts = 0;
 
     @Column(name = "email_verification_sent_at")
     private LocalDateTime emailVerificationSentAt;

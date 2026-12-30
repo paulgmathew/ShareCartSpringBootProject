@@ -2,13 +2,16 @@ package com.sharecart.sharecart.auth.service.impl;
 
 import com.sharecart.sharecart.auth.dto.AuthResponse;
 import com.sharecart.sharecart.auth.dto.LoginRequest;
-import com.sharecart.sharecart.auth.dto.RegisterRequest;
+import com.sharecart.sharecart.auth.dto.StartRegistrationRequest;
+import com.sharecart.sharecart.auth.dto.CompleteRegistrationRequest;
 import com.sharecart.sharecart.auth.dto.RegisterResponse;
 import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
 import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
 import com.sharecart.sharecart.auth.service.AuthService;
 import com.sharecart.sharecart.auth.service.VerificationEmailService;
+import com.sharecart.sharecart.auth.model.PendingRegistration;
+import com.sharecart.sharecart.auth.repository.PendingRegistrationRepository;
 import com.sharecart.sharecart.common.exception.InvalidCredentialsException;
 import com.sharecart.sharecart.common.security.JwtUtil;
 import com.sharecart.sharecart.user.model.User;
@@ -35,6 +38,7 @@ public class AuthServiceImpl implements AuthService {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
+    private final PendingRegistrationRepository pendingRegistrationRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final VerificationEmailService verificationEmailService;
@@ -46,30 +50,50 @@ public class AuthServiceImpl implements AuthService {
     private long verificationExpiryMinutes;
 
     @Override
-    public RegisterResponse register(RegisterRequest request) {
-        if (userRepository.findByEmail(request.email()).isPresent()) {
-            log.warn("Registration attempt with already-registered email");
-            throw new IllegalStateException("Email is already registered: " + request.email());
+    public RegisterResponse register(StartRegistrationRequest request) {
+        String email = request.email().trim().toLowerCase();
+        var existingUser = userRepository.findByEmail(email);
+        if (existingUser.isPresent()) {
+            User user = existingUser.get();
+            if (user.isEmailVerified()) {
+                log.warn("Registration attempt with verified email");
+                throw new IllegalStateException("Email is already registered: " + email);
+            }
+            VerifyEmailResponse resend = resendExistingUserVerification(user);
+            return new RegisterResponse(
+                    resend.message(),
+                    resend.email(),
+                    false,
+                    null
+            );
         }
 
         String verificationToken = generateVerificationToken();
         String verificationCode = generateVerificationCode();
-        LocalDateTime verificationExpiry = LocalDateTime.now().plusMinutes(verificationExpiryMinutes);
+        LocalDateTime now = LocalDateTime.now();
+        PendingRegistration pending = pendingRegistrationRepository.findByEmail(email)
+                .orElse(PendingRegistration.builder().email(email).build());
 
-        User user = User.builder()
-                .email(request.email())
-                .passwordHash(passwordEncoder.encode(request.password()))
-                .name(request.name())
-                .emailVerified(false)
-                .emailVerificationToken(verificationToken)
-                .emailVerificationExpiresAt(verificationExpiry)
-                .emailVerificationCodeHash(passwordEncoder.encode(verificationCode))
-                .emailVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(CODE_EXPIRY_MINUTES))
-                .emailVerificationAttempts(0)
-                .emailVerificationSentAt(LocalDateTime.now())
-                .build();
+        if (pending.getLastSentAt() != null
+                && pending.getLastSentAt().plusSeconds(RESEND_COOLDOWN_SECONDS).isAfter(now)) {
+            throw new IllegalStateException(
+                    "Please wait before requesting another verification email."
+            );
+        }
 
-        User saved = userRepository.save(user);
+        pending.setName(request.name());
+        pending.setVerificationToken(verificationToken);
+        pending.setVerificationTokenExpiresAt(
+                now.plusMinutes(verificationExpiryMinutes)
+        );
+        pending.setVerificationCodeHash(passwordEncoder.encode(verificationCode));
+        pending.setVerificationCodeExpiresAt(now.plusMinutes(CODE_EXPIRY_MINUTES));
+        pending.setVerificationAttempts(0);
+        pending.setLastSentAt(now);
+        pending.setCompletionToken(null);
+        pending.setCompletionTokenExpiresAt(null);
+        pending.setEmailVerified(false);
+        PendingRegistration saved = pendingRegistrationRepository.save(pending);
 
         String verificationLink = buildVerificationLink(verificationToken);
         verificationEmailService.sendVerificationEmail(
@@ -78,13 +102,49 @@ public class AuthServiceImpl implements AuthService {
                 verificationLink,
                 verificationCode
         );
-        log.info("User registered and verification email queued userId={}", saved.getId());
+        log.info("Registration verification queued registrationId={}", saved.getId());
 
         return new RegisterResponse(
-                "Registration successful. Please check your email to verify your account.",
+                "Check your email to verify your account.",
                 saved.getEmail(),
-                saved.isEmailVerified()
+                false,
+                null
         );
+    }
+
+    @Override
+    public AuthResponse completeRegistration(CompleteRegistrationRequest request) {
+        PendingRegistration pending = pendingRegistrationRepository
+                .findByCompletionToken(request.completionToken())
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Invalid or expired registration session"
+                ));
+
+        if (!pending.isEmailVerified()
+                || pending.getCompletionTokenExpiresAt() == null
+                || pending.getCompletionTokenExpiresAt().isBefore(LocalDateTime.now())) {
+            throw new IllegalStateException(
+                    "Verify your email again before setting a password."
+            );
+        }
+
+        String email = pending.getEmail();
+        if (userRepository.findByEmail(email).isPresent()) {
+            throw new IllegalStateException("Email is already registered: " + email);
+        }
+
+        User user = User.builder()
+                .email(email)
+                .name(pending.getName())
+                .passwordHash(passwordEncoder.encode(request.password()))
+                .emailVerified(true)
+                .emailVerifiedAt(LocalDateTime.now())
+                .build();
+        User saved = userRepository.save(user);
+        pendingRegistrationRepository.delete(pending);
+
+        String token = jwtUtil.generateToken(saved.getId(), saved.getEmail());
+        return new AuthResponse(token, "Bearer", saved.getId(), saved.getEmail(), saved.getName());
     }
 
     @Override
@@ -119,6 +179,18 @@ public class AuthServiceImpl implements AuthService {
             throw new IllegalArgumentException("Verification token is required");
         }
 
+        PendingRegistration pending = pendingRegistrationRepository
+                .findByVerificationToken(token)
+                .orElse(null);
+        if (pending != null) {
+            if (pending.getVerificationTokenExpiresAt().isBefore(LocalDateTime.now())) {
+                throw new IllegalStateException(
+                        "Verification token has expired. Please request a new verification email."
+                );
+            }
+            return completePendingVerification(pending);
+        }
+
         User user = userRepository.findByEmailVerificationToken(token)
                 .orElseThrow(() -> new IllegalArgumentException("Invalid verification token"));
 
@@ -145,7 +217,14 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public VerifyEmailResponse verifyEmailCode(VerifyEmailCodeRequest request) {
-        User user = userRepository.findByEmail(request.email().trim())
+        PendingRegistration pending = pendingRegistrationRepository
+                .findByEmail(request.email().trim().toLowerCase())
+                .orElse(null);
+        if (pending != null) {
+            return verifyPendingCode(pending, request.code());
+        }
+
+        User user = userRepository.findByEmail(request.email().trim().toLowerCase())
                 .orElseThrow(() -> new IllegalArgumentException("Invalid verification code"));
 
         if (user.isEmailVerified()) {
@@ -156,7 +235,11 @@ public class AuthServiceImpl implements AuthService {
             );
         }
 
-        if (user.getEmailVerificationAttempts() >= MAX_VERIFICATION_ATTEMPTS) {
+        int attempts =
+                user.getEmailVerificationAttempts() == null
+                        ? 0
+                        : user.getEmailVerificationAttempts();
+        if (attempts >= MAX_VERIFICATION_ATTEMPTS) {
             throw new IllegalStateException(
                     "Too many invalid attempts. Request a new verification email."
             );
@@ -174,9 +257,7 @@ public class AuthServiceImpl implements AuthService {
                         request.code(),
                         user.getEmailVerificationCodeHash()
                 )) {
-            user.setEmailVerificationAttempts(
-                    user.getEmailVerificationAttempts() + 1
-            );
+            user.setEmailVerificationAttempts(attempts + 1);
             userRepository.save(user);
             throw new IllegalArgumentException("Invalid verification code");
         }
@@ -197,7 +278,14 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public VerifyEmailResponse resendVerificationEmail(ResendVerificationRequest request) {
-        User user = userRepository.findByEmail(request.email())
+        String email = request.email().trim().toLowerCase();
+        PendingRegistration pending = pendingRegistrationRepository.findByEmail(email)
+                .orElse(null);
+        if (pending != null) {
+            return resendPendingVerification(pending);
+        }
+
+        User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new IllegalArgumentException("No account found for email: " + request.email()));
 
         if (user.isEmailVerified()) {
@@ -247,12 +335,132 @@ public class AuthServiceImpl implements AuthService {
         );
     }
 
+    private VerifyEmailResponse resendExistingUserVerification(User user) {
+        LocalDateTime now = LocalDateTime.now();
+        if (user.getEmailVerificationSentAt() != null
+                && user.getEmailVerificationSentAt()
+                        .plusSeconds(RESEND_COOLDOWN_SECONDS)
+                        .isAfter(now)) {
+            throw new IllegalStateException(
+                    "A verification email was recently sent. Check your inbox or wait before retrying."
+            );
+        }
+
+        String verificationToken = generateVerificationToken();
+        String verificationCode = generateVerificationCode();
+        user.setEmailVerificationToken(verificationToken);
+        user.setEmailVerificationExpiresAt(
+                now.plusMinutes(verificationExpiryMinutes)
+        );
+        user.setEmailVerificationCodeHash(passwordEncoder.encode(verificationCode));
+        user.setEmailVerificationCodeExpiresAt(
+                now.plusMinutes(CODE_EXPIRY_MINUTES)
+        );
+        user.setEmailVerificationAttempts(0);
+        user.setEmailVerificationSentAt(now);
+        User saved = userRepository.save(user);
+        verificationEmailService.sendVerificationEmail(
+                saved.getEmail(),
+                saved.getName(),
+                buildVerificationLink(verificationToken),
+                verificationCode
+        );
+        return new VerifyEmailResponse(
+                "Verification email resent. Please check your inbox.",
+                saved.getEmail(),
+                false
+        );
+    }
+
     private String generateVerificationToken() {
         return UUID.randomUUID().toString().replace("-", "");
     }
 
     private String generateVerificationCode() {
         return String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+    }
+
+    private VerifyEmailResponse verifyPendingCode(
+            PendingRegistration pending,
+            String code
+    ) {
+        if (pending.isEmailVerified()) {
+            return new VerifyEmailResponse(
+                    "Email is already verified. Set your password to finish.",
+                    pending.getEmail(),
+                    true,
+                    pending.getCompletionToken()
+            );
+        }
+        if (pending.getVerificationAttempts() >= MAX_VERIFICATION_ATTEMPTS) {
+            throw new IllegalStateException(
+                    "Too many invalid attempts. Request a new verification email."
+            );
+        }
+        if (pending.getVerificationCodeExpiresAt().isBefore(LocalDateTime.now())
+                || !passwordEncoder.matches(code, pending.getVerificationCodeHash())) {
+            pending.setVerificationAttempts(pending.getVerificationAttempts() + 1);
+            pendingRegistrationRepository.save(pending);
+            throw new IllegalArgumentException("Invalid or expired verification code");
+        }
+        return completePendingVerification(pending);
+    }
+
+    private VerifyEmailResponse completePendingVerification(
+            PendingRegistration pending
+    ) {
+        String completionToken = generateVerificationToken();
+        pending.setEmailVerified(true);
+        pending.setCompletionToken(completionToken);
+        pending.setCompletionTokenExpiresAt(
+                LocalDateTime.now().plusMinutes(CODE_EXPIRY_MINUTES)
+        );
+        pending.setVerificationAttempts(0);
+        pendingRegistrationRepository.save(pending);
+        return new VerifyEmailResponse(
+                "Email verified. Set your password to finish creating the account.",
+                pending.getEmail(),
+                true,
+                completionToken
+        );
+    }
+
+    private VerifyEmailResponse resendPendingVerification(
+            PendingRegistration pending
+    ) {
+        LocalDateTime now = LocalDateTime.now();
+        if (pending.getLastSentAt().plusSeconds(RESEND_COOLDOWN_SECONDS).isAfter(now)) {
+            throw new IllegalStateException(
+                    "Please wait before requesting another verification email."
+            );
+        }
+
+        String verificationToken = generateVerificationToken();
+        String verificationCode = generateVerificationCode();
+        pending.setEmailVerified(false);
+        pending.setVerificationToken(verificationToken);
+        pending.setVerificationTokenExpiresAt(
+                now.plusMinutes(verificationExpiryMinutes)
+        );
+        pending.setVerificationCodeHash(passwordEncoder.encode(verificationCode));
+        pending.setVerificationCodeExpiresAt(now.plusMinutes(CODE_EXPIRY_MINUTES));
+        pending.setVerificationAttempts(0);
+        pending.setLastSentAt(now);
+        pending.setCompletionToken(null);
+        pending.setCompletionTokenExpiresAt(null);
+        PendingRegistration saved = pendingRegistrationRepository.save(pending);
+        verificationEmailService.sendVerificationEmail(
+                saved.getEmail(),
+                saved.getName(),
+                buildVerificationLink(verificationToken),
+                verificationCode
+        );
+        return new VerifyEmailResponse(
+                "Verification email sent. Please check your inbox.",
+                saved.getEmail(),
+                false,
+                null
+        );
     }
 
     private void clearVerificationCode(User user) {
