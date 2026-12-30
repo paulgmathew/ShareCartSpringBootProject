@@ -6,12 +6,14 @@ import com.sharecart.sharecart.auth.dto.RegisterRequest;
 import com.sharecart.sharecart.auth.dto.RegisterResponse;
 import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
+import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
 import com.sharecart.sharecart.auth.service.AuthService;
 import com.sharecart.sharecart.auth.service.VerificationEmailService;
 import com.sharecart.sharecart.common.exception.InvalidCredentialsException;
 import com.sharecart.sharecart.common.security.JwtUtil;
 import com.sharecart.sharecart.user.model.User;
 import com.sharecart.sharecart.user.repository.UserRepository;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +28,11 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class AuthServiceImpl implements AuthService {
+
+    private static final int MAX_VERIFICATION_ATTEMPTS = 5;
+    private static final int CODE_EXPIRY_MINUTES = 10;
+    private static final int RESEND_COOLDOWN_SECONDS = 60;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -46,6 +53,7 @@ public class AuthServiceImpl implements AuthService {
         }
 
         String verificationToken = generateVerificationToken();
+        String verificationCode = generateVerificationCode();
         LocalDateTime verificationExpiry = LocalDateTime.now().plusMinutes(verificationExpiryMinutes);
 
         User user = User.builder()
@@ -55,12 +63,21 @@ public class AuthServiceImpl implements AuthService {
                 .emailVerified(false)
                 .emailVerificationToken(verificationToken)
                 .emailVerificationExpiresAt(verificationExpiry)
+                .emailVerificationCodeHash(passwordEncoder.encode(verificationCode))
+                .emailVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(CODE_EXPIRY_MINUTES))
+                .emailVerificationAttempts(0)
+                .emailVerificationSentAt(LocalDateTime.now())
                 .build();
 
         User saved = userRepository.save(user);
 
         String verificationLink = buildVerificationLink(verificationToken);
-        verificationEmailService.sendVerificationEmail(saved.getEmail(), saved.getName(), verificationLink);
+        verificationEmailService.sendVerificationEmail(
+                saved.getEmail(),
+                saved.getName(),
+                verificationLink,
+                verificationCode
+        );
         log.info("User registered and verification email queued userId={}", saved.getId());
 
         return new RegisterResponse(
@@ -114,6 +131,7 @@ public class AuthServiceImpl implements AuthService {
         user.setEmailVerifiedAt(LocalDateTime.now());
         user.setEmailVerificationToken(null);
         user.setEmailVerificationExpiresAt(null);
+        clearVerificationCode(user);
 
         User saved = userRepository.save(user);
         log.info("Email verified userId={}", saved.getId());
@@ -122,6 +140,58 @@ public class AuthServiceImpl implements AuthService {
                 "Email verified successfully. You can now log in.",
                 saved.getEmail(),
                 saved.isEmailVerified()
+        );
+    }
+
+    @Override
+    public VerifyEmailResponse verifyEmailCode(VerifyEmailCodeRequest request) {
+        User user = userRepository.findByEmail(request.email().trim())
+                .orElseThrow(() -> new IllegalArgumentException("Invalid verification code"));
+
+        if (user.isEmailVerified()) {
+            return new VerifyEmailResponse(
+                    "Email is already verified.",
+                    user.getEmail(),
+                    true
+            );
+        }
+
+        if (user.getEmailVerificationAttempts() >= MAX_VERIFICATION_ATTEMPTS) {
+            throw new IllegalStateException(
+                    "Too many invalid attempts. Request a new verification email."
+            );
+        }
+
+        if (user.getEmailVerificationCodeExpiresAt() == null
+                || user.getEmailVerificationCodeExpiresAt().isBefore(LocalDateTime.now())) {
+            throw new IllegalStateException(
+                    "Verification code has expired. Request a new verification email."
+            );
+        }
+
+        if (user.getEmailVerificationCodeHash() == null
+                || !passwordEncoder.matches(
+                        request.code(),
+                        user.getEmailVerificationCodeHash()
+                )) {
+            user.setEmailVerificationAttempts(
+                    user.getEmailVerificationAttempts() + 1
+            );
+            userRepository.save(user);
+            throw new IllegalArgumentException("Invalid verification code");
+        }
+
+        user.setEmailVerified(true);
+        user.setEmailVerifiedAt(LocalDateTime.now());
+        user.setEmailVerificationToken(null);
+        user.setEmailVerificationExpiresAt(null);
+        clearVerificationCode(user);
+        User saved = userRepository.save(user);
+
+        return new VerifyEmailResponse(
+                "Email verified successfully. You can now log in.",
+                saved.getEmail(),
+                true
         );
     }
 
@@ -138,15 +208,36 @@ public class AuthServiceImpl implements AuthService {
             );
         }
 
+        if (user.getEmailVerificationSentAt() != null
+                && user.getEmailVerificationSentAt()
+                        .plusSeconds(RESEND_COOLDOWN_SECONDS)
+                        .isAfter(LocalDateTime.now())) {
+            throw new IllegalStateException(
+                    "Please wait before requesting another verification email."
+            );
+        }
+
         String verificationToken = generateVerificationToken();
+        String verificationCode = generateVerificationCode();
         LocalDateTime verificationExpiry = LocalDateTime.now().plusMinutes(verificationExpiryMinutes);
 
         user.setEmailVerificationToken(verificationToken);
         user.setEmailVerificationExpiresAt(verificationExpiry);
+        user.setEmailVerificationCodeHash(passwordEncoder.encode(verificationCode));
+        user.setEmailVerificationCodeExpiresAt(
+                LocalDateTime.now().plusMinutes(CODE_EXPIRY_MINUTES)
+        );
+        user.setEmailVerificationAttempts(0);
+        user.setEmailVerificationSentAt(LocalDateTime.now());
 
         User saved = userRepository.save(user);
         String verificationLink = buildVerificationLink(verificationToken);
-        verificationEmailService.sendVerificationEmail(saved.getEmail(), saved.getName(), verificationLink);
+        verificationEmailService.sendVerificationEmail(
+                saved.getEmail(),
+                saved.getName(),
+                verificationLink,
+                verificationCode
+        );
         log.info("Verification email resent userId={}", saved.getId());
 
         return new VerifyEmailResponse(
@@ -158,6 +249,16 @@ public class AuthServiceImpl implements AuthService {
 
     private String generateVerificationToken() {
         return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private String generateVerificationCode() {
+        return String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+    }
+
+    private void clearVerificationCode(User user) {
+        user.setEmailVerificationCodeHash(null);
+        user.setEmailVerificationCodeExpiresAt(null);
+        user.setEmailVerificationAttempts(0);
     }
 
     private String buildVerificationLink(String token) {

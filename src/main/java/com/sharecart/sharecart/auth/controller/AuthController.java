@@ -6,6 +6,7 @@ import com.sharecart.sharecart.auth.dto.RegisterRequest;
 import com.sharecart.sharecart.auth.dto.RegisterResponse;
 import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
+import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
 import com.sharecart.sharecart.auth.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -51,6 +52,13 @@ public class AuthController {
         log.info("GET /api/v1/auth/verify-email");
         VerifyEmailResponse response = authService.verifyEmail(token);
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/verify-email")
+    public ResponseEntity<VerifyEmailResponse> verifyEmailCode(
+            @Valid @RequestBody VerifyEmailCodeRequest request) {
+        log.info("POST /api/v1/auth/verify-email");
+        return ResponseEntity.ok(authService.verifyEmailCode(request));
     }
 
     // POST /api/v1/auth/resend-verification

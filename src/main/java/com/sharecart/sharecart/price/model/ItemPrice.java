@@ -46,6 +46,15 @@ public class ItemPrice {
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal price;
 
+    @Column(name = "unit_price", precision = 12, scale = 2)
+    private BigDecimal unitPrice;
+
+    @Column(name = "unit_size", precision = 12, scale = 3)
+    private BigDecimal unitSize;
+
+    @Column(precision = 12, scale = 3)
+    private BigDecimal quantity;
+
     @Column(length = 50)
     private String unit;
 

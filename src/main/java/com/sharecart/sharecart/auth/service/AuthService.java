@@ -6,6 +6,7 @@ import com.sharecart.sharecart.auth.dto.RegisterRequest;
 import com.sharecart.sharecart.auth.dto.RegisterResponse;
 import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
+import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
 
 public interface AuthService {
 
@@ -14,6 +15,8 @@ public interface AuthService {
     AuthResponse login(LoginRequest request);
 
     VerifyEmailResponse verifyEmail(String token);
+
+    VerifyEmailResponse verifyEmailCode(VerifyEmailCodeRequest request);
 
     VerifyEmailResponse resendVerificationEmail(ResendVerificationRequest request);
 }

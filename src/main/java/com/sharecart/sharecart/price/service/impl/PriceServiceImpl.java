@@ -131,9 +131,13 @@ public class PriceServiceImpl implements PriceService {
         return new ComparePriceResponse(
                 lowest.getPrice(),
                 lowest.getStore().getId(),
-            lowest.getStore().getName(),
+                lowest.getStore().getName(),
                 average,
-                entries.size()
+                entries.size(),
+                lowest.getUnitPrice(),
+                lowest.getUnitSize(),
+                lowest.getQuantity(),
+                lowest.getUnit()
         );
     }
 
@@ -184,7 +188,11 @@ public class PriceServiceImpl implements PriceService {
                     row.getItemName(),
                     row.getLowestPrice(),
                     row.getStoreId(),
-                    row.getStoreName()
+                    row.getStoreName(),
+                    row.getUnitPrice(),
+                    row.getUnitSize(),
+                    row.getQuantity(),
+                    row.getUnit()
             );
 
             bestByCanonicalItem.merge(
@@ -223,6 +231,9 @@ public class PriceServiceImpl implements PriceService {
                 itemPrice.getStore().getId(),
                 itemPrice.getStore().getName(),
                 itemPrice.getPrice(),
+                itemPrice.getUnitPrice(),
+                itemPrice.getUnitSize(),
+                itemPrice.getQuantity(),
                 itemPrice.getUnit(),
                 itemPrice.getCapturedAt(),
                 itemPrice.getSource(),
@@ -254,6 +265,9 @@ public class PriceServiceImpl implements PriceService {
                 .normalizedName(normalizedName)
                 .store(store)
                 .price(item.price())
+                .unitPrice(item.unitPrice())
+                .unitSize(item.unitSize())
+                .quantity(item.quantity())
                 .unit(item.unit())
                 .source(source)
                 .createdBy(userId)
