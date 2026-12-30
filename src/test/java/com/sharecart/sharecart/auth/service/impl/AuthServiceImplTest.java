@@ -18,6 +18,7 @@ import com.sharecart.sharecart.auth.dto.RegisterRequest;
 import com.sharecart.sharecart.auth.dto.RegisterResponse;
 import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
+import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
 import com.sharecart.sharecart.auth.service.VerificationEmailService;
 import com.sharecart.sharecart.common.exception.InvalidCredentialsException;
 import com.sharecart.sharecart.common.security.JwtUtil;
@@ -83,7 +84,12 @@ class AuthServiceImplTest {
         assertNotNull(saved.getEmailVerificationToken());
         assertNotNull(saved.getEmailVerificationExpiresAt());
 
-        verify(verificationEmailService).sendVerificationEmail(anyString(), anyString(), anyString());
+        verify(verificationEmailService).sendVerificationEmail(
+                anyString(),
+                anyString(),
+                anyString(),
+                anyString()
+        );
     }
 
     @Test
@@ -186,7 +192,12 @@ class AuthServiceImplTest {
         assertFalse(response.emailVerified());
         assertNotNull(user.getEmailVerificationToken());
         assertNotNull(user.getEmailVerificationExpiresAt());
-        verify(verificationEmailService).sendVerificationEmail(anyString(), anyString(), anyString());
+        verify(verificationEmailService).sendVerificationEmail(
+                anyString(),
+                anyString(),
+                anyString(),
+                anyString()
+        );
     }
 
     @Test
@@ -195,5 +206,56 @@ class AuthServiceImplTest {
         when(userRepository.findByEmail(request.email())).thenReturn(Optional.empty());
 
         assertThrows(InvalidCredentialsException.class, () -> authService.login(request));
+    }
+
+    @Test
+    void shouldVerifyEmailWithSixDigitCode() {
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .email("paul@example.com")
+                .emailVerified(false)
+                .emailVerificationCodeHash("hashed-code")
+                .emailVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(5))
+                .emailVerificationAttempts(0)
+                .build();
+
+        when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("483921", "hashed-code")).thenReturn(true);
+        when(userRepository.save(any(User.class))).thenAnswer(
+                invocation -> invocation.getArgument(0)
+        );
+
+        VerifyEmailResponse response = authService.verifyEmailCode(
+                new VerifyEmailCodeRequest("paul@example.com", "483921")
+        );
+
+        assertTrue(response.emailVerified());
+        assertTrue(user.isEmailVerified());
+        assertNull(user.getEmailVerificationCodeHash());
+        assertEquals(0, user.getEmailVerificationAttempts());
+    }
+
+    @Test
+    void shouldCountInvalidVerificationCodeAttempts() {
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .email("paul@example.com")
+                .emailVerified(false)
+                .emailVerificationCodeHash("hashed-code")
+                .emailVerificationCodeExpiresAt(LocalDateTime.now().plusMinutes(5))
+                .emailVerificationAttempts(4)
+                .build();
+
+        when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("000000", "hashed-code")).thenReturn(false);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> authService.verifyEmailCode(
+                        new VerifyEmailCodeRequest("paul@example.com", "000000")
+                )
+        );
+        assertEquals(5, user.getEmailVerificationAttempts());
+        verify(userRepository).save(user);
     }
 }

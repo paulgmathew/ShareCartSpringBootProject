@@ -48,6 +48,19 @@ public class User {
     @Column(name = "email_verification_expires_at")
     private LocalDateTime emailVerificationExpiresAt;
 
+    @Column(name = "email_verification_code_hash")
+    private String emailVerificationCodeHash;
+
+    @Column(name = "email_verification_code_expires_at")
+    private LocalDateTime emailVerificationCodeExpiresAt;
+
+    @Builder.Default
+    @Column(name = "email_verification_attempts")
+    private int emailVerificationAttempts = 0;
+
+    @Column(name = "email_verification_sent_at")
+    private LocalDateTime emailVerificationSentAt;
+
     @Column(name = "email_verified_at")
     private LocalDateTime emailVerifiedAt;
 

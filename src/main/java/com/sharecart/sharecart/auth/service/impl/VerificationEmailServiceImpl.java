@@ -41,7 +41,12 @@ public class VerificationEmailServiceImpl implements VerificationEmailService {
     private Resource verificationEmailTemplate;
 
     @Override
-    public void sendVerificationEmail(String toEmail, String recipientName, String verificationLink) {
+    public void sendVerificationEmail(
+            String toEmail,
+            String recipientName,
+            String verificationLink,
+            String verificationCode
+    ) {
         String displayName = (recipientName == null || recipientName.isBlank()) ? "there" : recipientName;
         if (mailtrapApiToken == null || mailtrapApiToken.isBlank()) {
             throw new IllegalStateException("Mailtrap API token is missing. Set MAILTRAP_API_TOKEN.");
@@ -52,9 +57,16 @@ public class VerificationEmailServiceImpl implements VerificationEmailService {
                         + "Thanks for signing up with ShareCart.\n"
                         + "Please verify your email using the link below:\n\n"
                         + verificationLink + "\n\n"
+                        + "Or enter this code in the ShareCart app: "
+                        + verificationCode + "\n"
+                        + "The code expires in 10 minutes.\n\n"
                         + "If you did not create this account, you can ignore this email.\n"
                         + "- ShareCart Team";
-        String htmlBody = buildHtmlBody(displayName, verificationLink);
+        String htmlBody = buildHtmlBody(
+                displayName,
+                verificationLink,
+                verificationCode
+        );
 
         Map<String, Object> payload = Map.of(
                 "from", Map.of(
@@ -83,11 +95,16 @@ public class VerificationEmailServiceImpl implements VerificationEmailService {
         }
     }
 
-    private String buildHtmlBody(String displayName, String verificationLink) {
+    private String buildHtmlBody(
+            String displayName,
+            String verificationLink,
+            String verificationCode
+    ) {
         String template = readTemplate();
         return template
                 .replace("{{name}}", escapeHtml(displayName))
-                .replace("{{verificationLink}}", escapeHtml(verificationLink));
+                .replace("{{verificationLink}}", escapeHtml(verificationLink))
+                .replace("{{verificationCode}}", escapeHtml(verificationCode));
     }
 
     private String readTemplate() {
