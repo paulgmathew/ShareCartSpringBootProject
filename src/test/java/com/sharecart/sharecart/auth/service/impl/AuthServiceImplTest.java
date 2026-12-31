@@ -21,6 +21,10 @@ import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
 import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
 import com.sharecart.sharecart.auth.dto.CompleteRegistrationRequest;
+import com.sharecart.sharecart.auth.dto.ForgotPasswordRequest;
+import com.sharecart.sharecart.auth.dto.VerifyPasswordResetRequest;
+import com.sharecart.sharecart.auth.dto.ResetPasswordRequest;
+import com.sharecart.sharecart.auth.model.PasswordReset;
 import com.sharecart.sharecart.auth.service.VerificationEmailService;
 import com.sharecart.sharecart.common.exception.InvalidCredentialsException;
 import com.sharecart.sharecart.common.security.JwtUtil;
@@ -28,6 +32,8 @@ import com.sharecart.sharecart.user.model.User;
 import com.sharecart.sharecart.user.repository.UserRepository;
 import com.sharecart.sharecart.auth.model.PendingRegistration;
 import com.sharecart.sharecart.auth.repository.PendingRegistrationRepository;
+import com.sharecart.sharecart.auth.repository.PasswordResetRepository;
+import com.sharecart.sharecart.auth.service.PasswordResetEmailService;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -50,6 +56,9 @@ class AuthServiceImplTest {
     private PendingRegistrationRepository pendingRegistrationRepository;
 
     @Mock
+    private PasswordResetRepository passwordResetRepository;
+
+    @Mock
     private PasswordEncoder passwordEncoder;
 
     @Mock
@@ -58,6 +67,9 @@ class AuthServiceImplTest {
     @Mock
     private VerificationEmailService verificationEmailService;
 
+    @Mock
+    private PasswordResetEmailService passwordResetEmailService;
+
     private AuthServiceImpl authService;
 
     @BeforeEach
@@ -65,9 +77,11 @@ class AuthServiceImplTest {
         authService = new AuthServiceImpl(
                 userRepository,
                 pendingRegistrationRepository,
+                passwordResetRepository,
                 passwordEncoder,
                 jwtUtil,
-                verificationEmailService
+                verificationEmailService,
+                passwordResetEmailService
         );
         ReflectionTestUtils.setField(authService, "verifyBaseUrl", "http://localhost:8080/api/v1/auth/verify-email?token=");
         ReflectionTestUtils.setField(authService, "verificationExpiryMinutes", 30L);
@@ -319,5 +333,47 @@ class AuthServiceImplTest {
         assertEquals(pending.getEmail(), response.email());
         assertTrue(response.userId() != null);
         verify(pendingRegistrationRepository).delete(pending);
+    }
+
+    @Test
+    void shouldVerifyResetCodeAndUpdatePassword() {
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .email("paul@example.com")
+                .passwordHash("old-hash")
+                .emailVerified(true)
+                .build();
+        PasswordReset reset = PasswordReset.builder()
+                .id(UUID.randomUUID())
+                .email(user.getEmail())
+                .resetToken("reset-link-token")
+                .resetTokenExpiresAt(LocalDateTime.now().plusMinutes(20))
+                .codeHash("hashed-code")
+                .codeExpiresAt(LocalDateTime.now().plusMinutes(5))
+                .attempts(0)
+                .sentAt(LocalDateTime.now().minusMinutes(2))
+                .build();
+
+        when(passwordResetRepository.findByEmail(user.getEmail()))
+                .thenReturn(Optional.of(reset));
+        when(passwordEncoder.matches("483921", "hashed-code")).thenReturn(true);
+        when(passwordResetRepository.save(any(PasswordReset.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        var verification = authService.verifyPasswordReset(
+                new VerifyPasswordResetRequest(user.getEmail(), "483921")
+        );
+        assertNotNull(verification.resetToken());
+
+        when(passwordResetRepository.findByCompletionToken(verification.resetToken()))
+                .thenReturn(Optional.of(reset));
+        when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(passwordEncoder.encode("NewPassword123")).thenReturn("new-hash");
+
+        authService.resetPassword(
+                new ResetPasswordRequest(verification.resetToken(), "NewPassword123")
+        );
+
+        assertEquals("new-hash", user.getPasswordHash());
+        verify(passwordResetRepository).delete(reset);
     }
 }

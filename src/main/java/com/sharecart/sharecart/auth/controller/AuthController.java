@@ -8,6 +8,10 @@ import com.sharecart.sharecart.auth.dto.CompleteRegistrationRequest;
 import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
 import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
+import com.sharecart.sharecart.auth.dto.ForgotPasswordRequest;
+import com.sharecart.sharecart.auth.dto.VerifyPasswordResetRequest;
+import com.sharecart.sharecart.auth.dto.ResetPasswordRequest;
+import com.sharecart.sharecart.auth.dto.PasswordResetResponse;
 import com.sharecart.sharecart.auth.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -78,5 +82,29 @@ public class AuthController {
         log.info("POST /api/v1/auth/resend-verification");
         VerifyEmailResponse response = authService.resendVerificationEmail(request);
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/forgot-password")
+    public ResponseEntity<PasswordResetResponse> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest request) {
+        return ResponseEntity.ok(authService.requestPasswordReset(request));
+    }
+
+    @PostMapping("/verify-reset-code")
+    public ResponseEntity<PasswordResetResponse> verifyResetCode(
+            @Valid @RequestBody VerifyPasswordResetRequest request) {
+        return ResponseEntity.ok(authService.verifyPasswordReset(request));
+    }
+
+    @GetMapping("/reset-password")
+    public ResponseEntity<PasswordResetResponse> verifyResetToken(
+            @RequestParam("token") String token) {
+        return ResponseEntity.ok(authService.verifyPasswordResetToken(token));
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseEntity<PasswordResetResponse> resetPassword(
+            @Valid @RequestBody ResetPasswordRequest request) {
+        return ResponseEntity.ok(authService.resetPassword(request));
     }
 }

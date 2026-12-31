@@ -9,6 +9,10 @@ import com.sharecart.sharecart.auth.dto.StartRegistrationRequest;
 import com.sharecart.sharecart.auth.dto.CompleteRegistrationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
 import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
+import com.sharecart.sharecart.auth.dto.ForgotPasswordRequest;
+import com.sharecart.sharecart.auth.dto.VerifyPasswordResetRequest;
+import com.sharecart.sharecart.auth.dto.ResetPasswordRequest;
+import com.sharecart.sharecart.auth.dto.PasswordResetResponse;
 
 public interface AuthService {
 
@@ -23,4 +27,12 @@ public interface AuthService {
     VerifyEmailResponse verifyEmailCode(VerifyEmailCodeRequest request);
 
     VerifyEmailResponse resendVerificationEmail(ResendVerificationRequest request);
+
+    PasswordResetResponse requestPasswordReset(ForgotPasswordRequest request);
+
+    PasswordResetResponse verifyPasswordReset(VerifyPasswordResetRequest request);
+
+    PasswordResetResponse verifyPasswordResetToken(String token);
+
+    PasswordResetResponse resetPassword(ResetPasswordRequest request);
 }

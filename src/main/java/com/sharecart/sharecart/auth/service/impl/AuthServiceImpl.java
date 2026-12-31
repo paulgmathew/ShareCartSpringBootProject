@@ -8,10 +8,17 @@ import com.sharecart.sharecart.auth.dto.RegisterResponse;
 import com.sharecart.sharecart.auth.dto.ResendVerificationRequest;
 import com.sharecart.sharecart.auth.dto.VerifyEmailResponse;
 import com.sharecart.sharecart.auth.dto.VerifyEmailCodeRequest;
+import com.sharecart.sharecart.auth.dto.ForgotPasswordRequest;
+import com.sharecart.sharecart.auth.dto.VerifyPasswordResetRequest;
+import com.sharecart.sharecart.auth.dto.ResetPasswordRequest;
+import com.sharecart.sharecart.auth.dto.PasswordResetResponse;
 import com.sharecart.sharecart.auth.service.AuthService;
 import com.sharecart.sharecart.auth.service.VerificationEmailService;
 import com.sharecart.sharecart.auth.model.PendingRegistration;
 import com.sharecart.sharecart.auth.repository.PendingRegistrationRepository;
+import com.sharecart.sharecart.auth.repository.PasswordResetRepository;
+import com.sharecart.sharecart.auth.model.PasswordReset;
+import com.sharecart.sharecart.auth.service.PasswordResetEmailService;
 import com.sharecart.sharecart.common.exception.InvalidCredentialsException;
 import com.sharecart.sharecart.common.security.JwtUtil;
 import com.sharecart.sharecart.user.model.User;
@@ -19,6 +26,7 @@ import com.sharecart.sharecart.user.repository.UserRepository;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import com.sharecart.sharecart.common.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -39,15 +47,20 @@ public class AuthServiceImpl implements AuthService {
 
     private final UserRepository userRepository;
     private final PendingRegistrationRepository pendingRegistrationRepository;
+    private final PasswordResetRepository passwordResetRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final VerificationEmailService verificationEmailService;
+    private final PasswordResetEmailService passwordResetEmailService;
 
     @Value("${app.mail.verify-base-url}")
     private String verifyBaseUrl;
 
     @Value("${app.mail.verification-expiry-minutes:30}")
     private long verificationExpiryMinutes;
+
+    @Value("${app.mail.reset-base-url:sharecart://reset-password?token=}")
+    private String resetBaseUrl;
 
     @Override
     public RegisterResponse register(StartRegistrationRequest request) {
@@ -171,6 +184,114 @@ public class AuthServiceImpl implements AuthService {
         String token = jwtUtil.generateToken(user.getId(), user.getEmail());
 
         return new AuthResponse(token, "Bearer", user.getId(), user.getEmail(), user.getName());
+    }
+
+    @Override
+    public PasswordResetResponse requestPasswordReset(
+            ForgotPasswordRequest request
+    ) {
+        String email = request.email().trim().toLowerCase();
+        User user = userRepository.findByEmail(email).orElse(null);
+        if (user != null && user.isEmailVerified()) {
+            PasswordReset reset = passwordResetRepository.findByEmail(email)
+                    .orElse(PasswordReset.builder().email(email).build());
+            LocalDateTime now = LocalDateTime.now();
+            if (reset.getSentAt() != null
+                    && reset.getSentAt().plusSeconds(RESEND_COOLDOWN_SECONDS).isAfter(now)) {
+                return new PasswordResetResponse(
+                        "If an account exists, password reset instructions have been sent.",
+                        null
+                );
+            }
+
+            String token = generateVerificationToken();
+            String code = generateVerificationCode();
+            reset.setResetToken(token);
+            reset.setResetTokenExpiresAt(
+                    now.plusMinutes(verificationExpiryMinutes)
+            );
+            reset.setCodeHash(passwordEncoder.encode(code));
+            reset.setCodeExpiresAt(now.plusMinutes(CODE_EXPIRY_MINUTES));
+            reset.setAttempts(0);
+            reset.setSentAt(now);
+            reset.setCompletionToken(null);
+            reset.setCompletionTokenExpiresAt(null);
+            passwordResetRepository.save(reset);
+            passwordResetEmailService.sendPasswordResetEmail(
+                    email,
+                    user.getName(),
+                    buildResetLink(token),
+                    code
+            );
+        }
+
+        return new PasswordResetResponse(
+                "If an account exists, password reset instructions have been sent.",
+                null
+        );
+    }
+
+    @Override
+    public PasswordResetResponse verifyPasswordReset(
+            VerifyPasswordResetRequest request
+    ) {
+        PasswordReset reset = passwordResetRepository
+                .findByEmail(request.email().trim().toLowerCase())
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Invalid password reset code"
+                ));
+        if (reset.getAttempts() >= MAX_VERIFICATION_ATTEMPTS) {
+            throw new IllegalStateException(
+                    "Too many invalid attempts. Request a new reset email."
+            );
+        }
+        if (reset.getCodeExpiresAt().isBefore(LocalDateTime.now())
+                || !passwordEncoder.matches(request.code(), reset.getCodeHash())) {
+            reset.setAttempts(reset.getAttempts() + 1);
+            passwordResetRepository.save(reset);
+            throw new IllegalArgumentException("Invalid or expired reset code");
+        }
+        return issueResetCompletionToken(reset);
+    }
+
+    @Override
+    public PasswordResetResponse verifyPasswordResetToken(String token) {
+        PasswordReset reset = passwordResetRepository.findByResetToken(token)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Invalid password reset link"
+                ));
+        if (reset.getResetTokenExpiresAt().isBefore(LocalDateTime.now())) {
+            throw new IllegalStateException(
+                    "Password reset link has expired. Request a new one."
+            );
+        }
+        return issueResetCompletionToken(reset);
+    }
+
+    @Override
+    public PasswordResetResponse resetPassword(ResetPasswordRequest request) {
+        PasswordReset reset = passwordResetRepository
+                .findByCompletionToken(request.resetToken())
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Invalid or expired password reset session"
+                ));
+        if (reset.getCompletionTokenExpiresAt() == null
+                || reset.getCompletionTokenExpiresAt().isBefore(LocalDateTime.now())) {
+            throw new IllegalStateException(
+                    "Password reset session has expired."
+            );
+        }
+        User user = userRepository.findByEmail(reset.getEmail())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "User not found"
+                ));
+        user.setPasswordHash(passwordEncoder.encode(request.password()));
+        userRepository.save(user);
+        passwordResetRepository.delete(reset);
+        return new PasswordResetResponse(
+                "Password reset successfully. You can now log in.",
+                null
+        );
     }
 
     @Override
@@ -378,6 +499,29 @@ public class AuthServiceImpl implements AuthService {
 
     private String generateVerificationCode() {
         return String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+    }
+
+    private PasswordResetResponse issueResetCompletionToken(
+            PasswordReset reset
+    ) {
+        String token = generateVerificationToken();
+        reset.setCompletionToken(token);
+        reset.setCompletionTokenExpiresAt(
+                LocalDateTime.now().plusMinutes(CODE_EXPIRY_MINUTES)
+        );
+        reset.setAttempts(0);
+        passwordResetRepository.save(reset);
+        return new PasswordResetResponse(
+                "Reset request verified. Create your new password.",
+                token
+        );
+    }
+
+    private String buildResetLink(String token) {
+        if (resetBaseUrl.contains("{token}")) {
+            return resetBaseUrl.replace("{token}", token);
+        }
+        return resetBaseUrl + token;
     }
 
     private VerifyEmailResponse verifyPendingCode(

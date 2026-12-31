@@ -40,6 +40,13 @@ Owner-only destructive endpoint:
 
 - `DELETE /api/v1/lists/{id}` removes the list, its items, memberships, and invite tokens.
 
+Password reset endpoints are public and use generic request responses:
+
+- `POST /api/v1/auth/forgot-password`
+- `POST /api/v1/auth/verify-reset-code`
+- `GET /api/v1/auth/reset-password?token={token}`
+- `POST /api/v1/auth/reset-password`
+
 WebSocket auth note:
 
 1. HTTP handshake endpoint /ws is public

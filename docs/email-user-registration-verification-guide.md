@@ -149,10 +149,13 @@ Android registers both `/verify-email` App Links and the custom scheme. HTTPS pr
 - `APP_MAIL_FROM`
 - `APP_MAIL_FROM_NAME`
 - `APP_MAIL_VERIFY_BASE_URL`
+- `APP_MAIL_RESET_BASE_URL`
 - `MAILTRAP_SEND_ENDPOINT`
 - `APP_MAIL_VERIFICATION_EXPIRY_MINUTES`
 
 `APP_MAIL_VERIFY_BASE_URL` should include `?token=` or `{token}`.
+`APP_MAIL_RESET_BASE_URL` should target `sharecart://reset-password?token=` for
+development or `https://sharecart.app/reset-password?token=` for production.
 
 ## Database Compatibility
 
