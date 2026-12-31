@@ -36,6 +36,10 @@ All other HTTP endpoints require header:
 
 Authorization: Bearer <token>
 
+Owner-only destructive endpoint:
+
+- `DELETE /api/v1/lists/{id}` removes the list, its items, memberships, and invite tokens.
+
 WebSocket auth note:
 
 1. HTTP handshake endpoint /ws is public

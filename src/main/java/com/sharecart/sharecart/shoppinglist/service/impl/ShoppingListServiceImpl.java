@@ -3,6 +3,7 @@ package com.sharecart.sharecart.shoppinglist.service.impl;
 import com.sharecart.sharecart.common.exception.ResourceNotFoundException;
 import com.sharecart.sharecart.item.dto.ItemResponse;
 import com.sharecart.sharecart.item.repository.ItemRepository;
+import com.sharecart.sharecart.invite.repository.InviteTokenRepository;
 import com.sharecart.sharecart.shoppinglist.dto.CreateListRequest;
 import com.sharecart.sharecart.shoppinglist.dto.InviteRequest;
 import com.sharecart.sharecart.shoppinglist.dto.MemberResponse;
@@ -24,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.access.AccessDeniedException;
 
 @Slf4j
 @Service
@@ -34,6 +36,7 @@ public class ShoppingListServiceImpl implements ShoppingListService {
     private final ListMemberRepository listMemberRepository;
     private final UserRepository userRepository;
     private final ItemRepository itemRepository;
+    private final InviteTokenRepository inviteTokenRepository;
 
     @Override
     @Transactional
@@ -115,6 +118,33 @@ public class ShoppingListServiceImpl implements ShoppingListService {
 
         log.info("Shopping list fetched listId={}", id);
         return toResponse(shoppingList);
+    }
+
+    @Override
+    @Transactional
+    public void deleteList(UUID listId, UUID requesterId) {
+        ShoppingList shoppingList = shoppingListRepository.findById(listId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Shopping list not found with id: " + listId
+                ));
+
+        if (shoppingList.getOwner() == null
+                || !requesterId.equals(shoppingList.getOwner().getId())) {
+            log.warn(
+                    "Forbidden list delete listId={} requesterId={}",
+                    listId,
+                    requesterId
+            );
+            throw new AccessDeniedException(
+                    "Only the list owner can delete this list"
+            );
+        }
+
+        inviteTokenRepository.deleteAllByShoppingListId(listId);
+        itemRepository.deleteAllByShoppingListId(listId);
+        listMemberRepository.deleteAllByShoppingListId(listId);
+        shoppingListRepository.delete(shoppingList);
+        log.info("Shopping list deleted listId={} ownerId={}", listId, requesterId);
     }
 
     @Override

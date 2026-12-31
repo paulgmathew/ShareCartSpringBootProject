@@ -14,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -54,6 +55,20 @@ public class ShoppingListController {
     public ShoppingListResponse getListById(@PathVariable UUID id) {
         log.info("GET /api/v1/lists/{}", id);
         return shoppingListService.getListById(id);
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteList(@PathVariable UUID id) {
+        UUID userId =
+                UUID.fromString(
+                        (String)
+                                SecurityContextHolder.getContext()
+                                        .getAuthentication()
+                                        .getPrincipal()
+                );
+        log.info("DELETE /api/v1/lists/{} userId={}", id, userId);
+        shoppingListService.deleteList(id, userId);
+        return ResponseEntity.noContent().build();
     }
 
     // POST /api/v1/lists/{id}/invite
